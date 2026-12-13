@@ -131,9 +131,19 @@ class MiMotionRunner:
             "redirect_uri": "https://s3-us-west-2.amazonaws.com/hm-registration/successsignin.html",
             "token": "access"
         }
-        r1 = requests.post(url1, data=data1, headers=login_headers, allow_redirects=False)
-        if r1.status_code != 303:
-            self.log_str += "登录异常，status: %d\n" % r1.status_code
+        r1 = None
+        for attempt in range(1, 4):
+            r1 = requests.post(url1, data=data1, headers=login_headers, allow_redirects=False)
+            if r1.status_code == 303:
+                break
+            if r1.status_code == 429 and attempt < 3:
+                wait = 20 * attempt + random.randint(5, 15)
+                self.log_str += f"登录被限流(429)，第{attempt}/3次，{wait}s 后重试\n"
+                time.sleep(wait)
+                continue
+            break
+        if r1 is None or r1.status_code != 303:
+            self.log_str += "登录异常，status: %s\n" % (r1.status_code if r1 else "N/A")
             return 0, 0
         location = r1.headers["Location"]
         try:
@@ -303,6 +313,10 @@ def execute():
         summary = f"\n执行账号总数{total}，成功：{success_count}，失败：{total - success_count}"
         print(summary)
         push_to_push_plus(push_results, summary)
+
+        if success_count == 0:
+            print("全部账号刷步数失败，详见上方日志")
+            raise SystemExit(1)
     else:
         print(f"账号数长度[{len(user_list)}]和密码数长度[{len(passwd_list)}]不匹配，跳过执行")
         exit(1)
